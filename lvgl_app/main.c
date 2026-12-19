@@ -60,9 +60,17 @@ static lv_obj_t *lbl_min = NULL;
 static lv_obj_t *lbl_sec = NULL;
 static lv_obj_t *bar_sec = NULL;
 static lv_obj_t *lbl_date = NULL;
+static lv_obj_t *env_card = NULL;
 static lv_obj_t *lbl_temp = NULL;
 static lv_obj_t *lbl_hum = NULL;
 static lv_obj_t *lbl_weather_desc = NULL;
+
+// Compact music footer inside clock page
+#define CLOCK_EQ_COUNT 7
+static lv_obj_t *clock_music_box = NULL;
+static lv_obj_t *clock_eq_bars[CLOCK_EQ_COUNT];
+static lv_obj_t *lbl_cm_title = NULL;
+static lv_obj_t *bar_cm_prog = NULL;
 
 // Music rhythm page widgets
 static lv_obj_t *lbl_m_time = NULL;
@@ -94,6 +102,11 @@ static char dlna_state[32] = "STOPPED";
 static int dlna_pos = 0;
 static int dlna_dur = 0;
 static char dlna_title[128] = "DLNA 音乐投屏";
+static char ma_state[32] = "STOPPED";
+static int ma_pos = 0;
+static int ma_dur = 0;
+static int ma_vol = 80;
+static char ma_title[128] = "";
 static char voice_status[24] = "idle";
 static char voice_text[256] = "";
 static int wifi_ap_mode = 0;
@@ -231,6 +244,30 @@ static void read_state_files(void) {
             }
         }
         fclose(fd);
+    }
+
+    FILE *fm = fopen("/run/bonjour_ma.txt", "r");
+    if (fm) {
+        char line[256];
+        char ms[32] = "STOPPED";
+        char mt[128] = "";
+        int mp = 0, md = 0, mv = 80;
+        while (fgets(line, sizeof(line), fm)) {
+            trim_newline(line);
+            if (strncmp(line, "state=", 6) == 0) snprintf(ms, sizeof(ms), "%.*s", (int)sizeof(ms) - 1, line + 6);
+            else if (strncmp(line, "title=", 6) == 0) snprintf(mt, sizeof(mt), "%.*s", (int)sizeof(mt) - 1, line + 6);
+            else if (strncmp(line, "pos=", 4) == 0) mp = atoi(line + 4);
+            else if (strncmp(line, "dur=", 4) == 0) md = atoi(line + 4);
+            else if (strncmp(line, "vol=", 4) == 0) mv = atoi(line + 4);
+        }
+        snprintf(ma_state, sizeof(ma_state), "%s", ms);
+        snprintf(ma_title, sizeof(ma_title), "%s", mt);
+        ma_pos = mp;
+        ma_dur = md;
+        ma_vol = mv;
+        fclose(fm);
+    } else {
+        snprintf(ma_state, sizeof(ma_state), "STOPPED");
     }
 
     FILE *fv = fopen("/run/bonjour_voice.txt", "r");
@@ -447,7 +484,7 @@ static void build_ui(void) {
     lv_label_set_text(lbl_date, "12月10日 星期四");
     lv_obj_align(lbl_date, LV_ALIGN_TOP_MID, 0, 126);
 
-    lv_obj_t *env_card = lv_obj_create(page_clock);
+    env_card = lv_obj_create(page_clock);
     lv_obj_set_size(env_card, 176, 50);
     lv_obj_align(env_card, LV_ALIGN_TOP_MID, 0, 148);
     lv_obj_set_style_bg_color(env_card, lv_color_hex(0xFFF1E0), 0);
@@ -487,6 +524,51 @@ static void build_ui(void) {
     lv_obj_set_style_text_color(lbl_hum, lv_color_hex(0xB45309), 0);
     lv_label_set_text(lbl_hum, "--%");
     lv_obj_align(lbl_hum, LV_ALIGN_BOTTOM_MID, 44, -4);
+
+    // Compact music footer (replaces env_card while music is playing/paused)
+    clock_music_box = lv_obj_create(page_clock);
+    lv_obj_set_size(clock_music_box, 176, 50);
+    lv_obj_align(clock_music_box, LV_ALIGN_TOP_MID, 0, 148);
+    lv_obj_set_style_bg_color(clock_music_box, lv_color_hex(0xFFF1E0), 0);
+    lv_obj_set_style_bg_opa(clock_music_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(clock_music_box, lv_color_hex(0xF5D0A9), 0);
+    lv_obj_set_style_border_width(clock_music_box, 1, 0);
+    lv_obj_set_style_radius(clock_music_box, 14, 0);
+    lv_obj_set_style_pad_all(clock_music_box, 0, 0);
+    lv_obj_clear_flag(clock_music_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(clock_music_box, LV_OBJ_FLAG_HIDDEN);
+
+    static const uint32_t ceq_colors[CLOCK_EQ_COUNT] = {
+        0xFBBF24, 0xF59E0B, 0xEA580C, 0xDC2626, 0xEA580C, 0xF59E0B, 0xFBBF24
+    };
+    for (int i = 0; i < CLOCK_EQ_COUNT; i++) {
+        clock_eq_bars[i] = lv_obj_create(clock_music_box);
+        lv_obj_set_size(clock_eq_bars[i], 4, 10);
+        lv_obj_set_pos(clock_eq_bars[i], 10 + i * 6, 30);
+        lv_obj_set_style_bg_color(clock_eq_bars[i], lv_color_hex(ceq_colors[i]), 0);
+        lv_obj_set_style_bg_opa(clock_eq_bars[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(clock_eq_bars[i], 0, 0);
+        lv_obj_set_style_radius(clock_eq_bars[i], 2, 0);
+    }
+
+    lbl_cm_title = lv_label_create(clock_music_box);
+    lv_obj_set_width(lbl_cm_title, 108);
+    lv_obj_set_pos(lbl_cm_title, 58, 9);
+    lv_obj_set_style_text_font(lbl_cm_title, font_cn_sm, 0);
+    lv_obj_set_style_text_color(lbl_cm_title, lv_color_hex(0x451A03), 0);
+    lv_label_set_long_mode(lbl_cm_title, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_label_set_text(lbl_cm_title, "正在播放");
+
+    bar_cm_prog = lv_bar_create(clock_music_box);
+    lv_obj_set_size(bar_cm_prog, 108, 4);
+    lv_obj_set_pos(bar_cm_prog, 58, 34);
+    lv_bar_set_range(bar_cm_prog, 0, 100);
+    lv_obj_set_style_bg_color(bar_cm_prog, lv_color_hex(0xFDE6C8), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bar_cm_prog, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar_cm_prog, 2, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(bar_cm_prog, lv_color_hex(0xEA580C), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar_cm_prog, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar_cm_prog, 2, LV_PART_INDICATOR);
 
     lbl_weather_desc = lv_label_create(page_clock);
     lv_obj_set_style_text_font(lbl_weather_desc, font_cn_sm, 0);
@@ -668,16 +750,32 @@ static void update_ui(void) {
     int is_voice_active = (strcmp(voice_status, "listening") == 0 ||
                            strcmp(voice_status, "thinking") == 0 ||
                            strcmp(voice_status, "speaking") == 0);
-    int is_dlna_active = (strcmp(dlna_state, "PLAYING") == 0 || strcmp(dlna_state, "PAUSED_PLAYBACK") == 0);
+    int is_dlna_playing = (strcmp(dlna_state, "PLAYING") == 0);
+    int is_dlna_paused  = (strcmp(dlna_state, "PAUSED_PLAYBACK") == 0);
+    int is_ma_playing   = (strcmp(ma_state, "PLAYING") == 0);
+    int is_ma_paused    = (strcmp(ma_state, "PAUSED_PLAYBACK") == 0);
+
+    int use_ma = 0;
+    int is_music_active = 0;
+    int is_music_playing = 0;
+    if (is_dlna_playing) {
+        is_music_active = 1; is_music_playing = 1; use_ma = 0;
+    } else if (is_ma_playing) {
+        is_music_active = 1; is_music_playing = 1; use_ma = 1;
+    } else if (is_dlna_paused) {
+        is_music_active = 1; is_music_playing = 0; use_ma = 0;
+    } else if (is_ma_paused) {
+        is_music_active = 1; is_music_playing = 0; use_ma = 1;
+    }
+
+    const char *act_title = use_ma ? ma_title : dlna_title;
+    int act_pos = use_ma ? ma_pos : dlna_pos;
+    int act_dur = use_ma ? ma_dur : dlna_dur;
 
     if (is_voice_active) {
         lv_obj_add_flag(page_clock, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page_music, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(page_voice, LV_OBJ_FLAG_HIDDEN);
-    } else if (is_dlna_active) {
-        lv_obj_add_flag(page_clock, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(page_voice, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(page_music, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(page_music, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page_voice, LV_OBJ_FLAG_HIDDEN);
@@ -716,8 +814,8 @@ static void update_ui(void) {
         char vtime[32];
         snprintf(vtime, sizeof(vtime), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
         lv_label_set_text(lbl_v_time, vtime);
-    } else if (!is_dlna_active) {
-        // 60fps breathing colon + smooth seconds progress bar
+    } else {
+        // Always stay on clock page; swap weather card for compact music footer while playing/paused
         double sec_frac = (double)tm_now.tm_sec + (double)ts.tv_nsec / 1e9;
         double breath = 0.5 + 0.5 * sin(sec_frac * M_PI * 2.0);
         lv_opa_t colon_opa = (lv_opa_t)(90 + (int)(165.0 * breath));
@@ -759,52 +857,45 @@ static void update_ui(void) {
                 lv_label_set_text(lbl_weather_desc, st_w_desc);
             }
         }
-    } else {
-        // 60fps rhythmic spectrum animation
-        int is_playing = (strcmp(dlna_state, "PLAYING") == 0);
-        double t = (double)now_ms / 1000.0;
-        for (int i = 0; i < EQ_BAR_COUNT; i++) {
-            int h = 6;
-            if (is_playing) {
-                double center_bias = 1.0 - fabs((double)i - 7.5) / 10.0;
-                double w1 = sin(t * 5.2 + i * 0.65);
-                double w2 = cos(t * 8.7 - i * 0.95);
-                double w3 = sin(t * 13.1 + i * 1.4);
-                double energy = 0.5 + 0.5 * (0.45 * w1 + 0.35 * w2 + 0.20 * w3);
-                h = 8 + (int)(48.0 * energy * center_bias);
-                if (h < 6) h = 6;
-                if (h > 58) h = 58;
+
+        if (is_music_active) {
+            lv_obj_add_flag(env_card, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(clock_music_box, LV_OBJ_FLAG_HIDDEN);
+
+            double t = (double)now_ms / 1000.0;
+            for (int i = 0; i < CLOCK_EQ_COUNT; i++) {
+                int h = 6;
+                if (is_music_playing) {
+                    double center_bias = 1.0 - fabs((double)i - 3.0) / 4.2;
+                    double w1 = sin(t * 5.8 + i * 0.85);
+                    double w2 = cos(t * 9.3 - i * 1.15);
+                    double energy = 0.5 + 0.5 * (0.6 * w1 + 0.4 * w2);
+                    h = 6 + (int)(26.0 * energy * center_bias);
+                    if (h < 5) h = 5;
+                    if (h > 30) h = 30;
+                }
+                lv_obj_set_height(clock_eq_bars[i], h);
+                lv_obj_set_y(clock_eq_bars[i], 40 - h);
             }
-            lv_obj_set_height(eq_bars[i], h);
-            lv_obj_set_y(eq_bars[i], 64 - h);
+
+            char full_t[160];
+            snprintf(full_t, sizeof(full_t), "%s %s",
+                     is_music_playing ? "♪" : "⏸",
+                     (act_title && act_title[0]) ? act_title : "正在播放音乐");
+            if (strcmp(last_title, full_t) != 0) {
+                snprintf(last_title, sizeof(last_title), "%s", full_t);
+                lv_label_set_text(lbl_cm_title, full_t);
+            }
+
+            int pct = (act_dur > 0) ? (act_pos * 100 / act_dur) : 0;
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            lv_bar_set_value(bar_cm_prog, pct, LV_ANIM_OFF);
+        } else {
+            lv_obj_add_flag(clock_music_box, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(env_card, LV_OBJ_FLAG_HIDDEN);
+            last_title[0] = '\0';
         }
-
-        if (strcmp(last_title, dlna_title) != 0) {
-            snprintf(last_title, sizeof(last_title), "%s", dlna_title);
-            lv_label_set_text(lbl_m_title, dlna_title);
-        }
-
-        lv_label_set_text(lbl_m_badge, is_playing ? "▶ 律动播放中" : "⏸ 已暂停");
-        lv_obj_set_style_text_color(lbl_m_badge,
-            is_playing ? lv_color_hex(0xEA580C) : lv_color_hex(0x9A6B4C), 0);
-
-        char mbuf[32];
-        snprintf(mbuf, sizeof(mbuf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
-        lv_label_set_text(lbl_m_time, mbuf);
-
-        int pct = (dlna_dur > 0) ? (dlna_pos * 100 / dlna_dur) : 0;
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
-        lv_bar_set_value(bar_music, pct, LV_ANIM_OFF);
-
-        char pbuf[32];
-        snprintf(pbuf, sizeof(pbuf), "%02d:%02d / %02d:%02d",
-                 dlna_pos / 60, dlna_pos % 60, dlna_dur / 60, dlna_dur % 60);
-        lv_label_set_text(lbl_m_pos, pbuf);
-
-        char vbuf[32];
-        snprintf(vbuf, sizeof(vbuf), "音量 %d%%", dlna_vol);
-        lv_label_set_text(lbl_m_vol, vbuf);
     }
 
     if (toast_box && !lv_obj_has_flag(toast_box, LV_OBJ_FLAG_HIDDEN)) {

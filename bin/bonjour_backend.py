@@ -162,9 +162,57 @@ def udp_wake_worker():
         with st.lock:
             st.wake_boost_until = time.time() + 15
 
+
+def ma_player_worker():
+    out_path = "/run/bonjour_ma.txt"
+    tmp_path = out_path + ".tmp"
+    while True:
+        state_str = "STOPPED"
+        title = ""
+        pos = 0
+        dur = 0
+        vol = 80
+        try:
+            ha = read_json("/etc/bonjour_ha.json")
+            base = (ha.get("url") or "").rstrip("/")
+            token = ha.get("token") or ""
+            pid = (ha.get("media_player_id") or "media_player.bonjour").strip()
+            if base and token and pid:
+                req = urllib.request.Request(
+                    f"{base}/api/states/{pid}",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                with urllib.request.urlopen(req, timeout=3) as r:
+                    obj = json.loads(r.read().decode("utf-8"))
+                raw_st = (obj.get("state") or "").lower()
+                attrs = obj.get("attributes") or {}
+                if raw_st == "playing":
+                    state_str = "PLAYING"
+                elif raw_st == "paused":
+                    state_str = "PAUSED_PLAYBACK"
+                t = (attrs.get("media_title") or "").strip()
+                a = (attrs.get("media_artist") or "").strip()
+                title = f"{t} - {a}" if (t and a) else t
+                pos = int(float(attrs.get("media_position") or 0))
+                dur = int(float(attrs.get("media_duration") or 0))
+                if attrs.get("volume_level") is not None:
+                    vol = max(0, min(100, round(float(attrs["volume_level"]) * 100)))
+        except Exception:
+            pass
+        try:
+            clean_title = title.replace("\r", " ").replace("\n", " ").strip()
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(f"state={state_str}\ntitle={clean_title}\npos={pos}\ndur={dur}\nvol={vol}\n")
+            os.replace(tmp_path, out_path)
+        except Exception:
+            pass
+        time.sleep(2)
+
+
 def main():
     threading.Thread(target=weather_worker, daemon=True).start()
     threading.Thread(target=udp_wake_worker, daemon=True).start()
+    threading.Thread(target=ma_player_worker, daemon=True).start()
     while True:
         now = datetime.now()
         dt_now = time.time()
