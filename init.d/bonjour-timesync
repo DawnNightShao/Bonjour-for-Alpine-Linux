@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Bonjour Boot Time Sync"
+depend() {
+  need bonjour-hw
+}
+start() {
+  ebegin "Starting boot time sync"
+  /usr/local/bin/sync_time.sh --boot >/dev/null 2>&1 &
+  eend 0
+}
+stop() {
+  return 0
+}

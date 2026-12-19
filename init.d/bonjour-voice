@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Bonjour local wake-word and music voice control"
+command="/usr/bin/python3"
+command_args="-u /usr/local/bin/bonjour_voice.py"
+command_background="yes"
+pidfile="/run/bonjour-voice.pid"
+output_log="/tmp/bonjour_voice.log"
+error_log="/tmp/bonjour_voice.log"
+
+depend() {
+    need net
+    after bonjour-hw bonjour-backend
+}

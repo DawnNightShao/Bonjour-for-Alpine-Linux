@@ -1,0 +1,84 @@
+#!/sbin/openrc-run
+description="Load Bonjour A64 kernel modules, USB RNDIS, Wi-Fi, and display init"
+
+depend() {
+  need localmount
+  before net sshd
+}
+
+start() {
+  ebegin "Loading Bonjour hardware modules"
+  ip link set lo up
+  for m in \
+    /lib/modules/3.10.65/ko/disp.ko \
+    /lib/modules/3.10.65/ko/sunxi_tr.ko \
+    /lib/modules/3.10.65/mali.ko \
+    /lib/modules/3.10.65/ko/sunxi-keyboard.ko \
+    /lib/modules/3.10.65/ko/iqs263.ko \
+    /lib/modules/3.10.65/ko/hts221.ko \
+    /lib/modules/3.10.65/ko/stm32.ko \
+    /lib/modules/3.10.65/ko/gt82x.ko \
+    /lib/modules/3.10.65/rtl_btlpm.ko \
+    /lib/modules/3.10.65/8723bs.ko
+  do
+    [ -f "$m" ] && insmod "$m" 2>/dev/null || true
+  done
+
+  mkdir -p /dev/graphics
+  printf "\033[9;0]" > /dev/tty1 2>/dev/null || true
+  echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+  [ -e /dev/fb0 ] && [ ! -e /dev/graphics/fb0 ] && ln -sf /dev/fb0 /dev/graphics/fb0
+
+  # Initialize LCD output via /dev/disp DISP_DEVICE_SWITCH(0, LCD=1, 0)
+  python3 - <<'PY' 2>/dev/null || true
+import os, fcntl, struct, mmap, ctypes
+disp_fd = os.open("/dev/disp", os.O_RDWR)
+args = (ctypes.c_ulong * 4)(0, 1, 0, 0)
+fcntl.ioctl(disp_fd, 0x0F, args)
+os.close(disp_fd)
+
+fd = os.open("/dev/fb0", os.O_RDWR)
+vinfo = bytearray(160)
+finfo = bytearray(68)
+fcntl.ioctl(fd, 0x4600, vinfo)
+fcntl.ioctl(fd, 0x4602, finfo)
+xres, yres = struct.unpack("<2I", vinfo[:8])
+smem_len = struct.unpack("<I", finfo[24:28])[0]
+m = mmap.mmap(fd, smem_len, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+bar = b"\x80\xff\x00\xff" * xres
+bg = b"\x30\x20\x10\xff" * xres
+frame = bar * 12 + bg * (yres - 24) + bar * 12
+m[0:len(frame)] = frame
+vinfo[20:24] = struct.pack("<I", 0)
+fcntl.ioctl(fd, 0x4606, vinfo)
+m.close()
+os.close(fd)
+PY
+
+  # USB RNDIS fallback network (192.168.7.2)
+  if [ -d /sys/class/android_usb/android0 ]; then
+    echo 0 > /sys/class/android_usb/android0/enable 2>/dev/null || true
+    echo 18d1 > /sys/class/android_usb/android0/idVendor 2>/dev/null || true
+    echo 4ee3 > /sys/class/android_usb/android0/idProduct 2>/dev/null || true
+    echo rndis > /sys/class/android_usb/android0/functions 2>/dev/null || true
+    echo 1 > /sys/class/android_usb/android0/enable 2>/dev/null || true
+    sleep 1
+    for iface in rndis0 usb0; do
+      if ip link show "$iface" >/dev/null 2>&1; then
+        ip link set "$iface" up
+        ip addr add 192.168.7.2/24 dev "$iface" 2>/dev/null || true
+        break
+      fi
+    done
+  fi
+
+  # Wi-Fi auto connect
+  sleep 1
+  if ip link show wlan0 >/dev/null 2>&1; then
+    ip link set wlan0 up
+    mkdir -p /var/run/wpa_supplicant
+    wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant/wpa_supplicant.conf 2>/dev/null || true
+    dhcpcd -b wlan0 2>/dev/null || true
+  fi
+  eend 0
+}

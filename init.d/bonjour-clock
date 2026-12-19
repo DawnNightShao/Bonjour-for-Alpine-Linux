@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Bonjour LVGL 60fps UI"
+command="/opt/lvgl_app/bonjour_lvgl"
+command_background=true
+pidfile="/run/bonjour-clock.pid"
+output_log="/tmp/bonjour_lvgl.log"
+error_log="/tmp/bonjour_lvgl.log"
+depend() {
+  need bonjour-hw bonjour-backend
+}

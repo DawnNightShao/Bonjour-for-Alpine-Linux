@@ -1,0 +1,33 @@
+#ifndef LV_CONF_H
+#define LV_CONF_H
+
+#include <stdint.h>
+
+#define LV_COLOR_DEPTH 32
+
+#define LV_USE_STDLIB_MALLOC    LV_STDLIB_CLIB
+#define LV_USE_STDLIB_STRING    LV_STDLIB_CLIB
+#define LV_USE_STDLIB_SPRINTF   LV_STDLIB_CLIB
+
+#define LV_DEF_REFR_PERIOD 16
+
+#define LV_USE_OS LV_OS_NONE
+
+#define LV_USE_FREETYPE 1
+#if LV_USE_FREETYPE
+    #define LV_FREETYPE_USE_LVGL_PORT 0
+    #define LV_FREETYPE_CACHE_FT_GLYPH_CNT 256
+#endif
+
+#define LV_FONT_MONTSERRAT_14 1
+
+#define LV_USE_THEME_DEFAULT 1
+#define LV_USE_FLEX 1
+#define LV_USE_GRID 1
+
+#define LV_USE_LABEL 1
+#define LV_USE_BAR 1
+#define LV_USE_BTN 1
+#define LV_USE_OBJ 1
+
+#endif /* LV_CONF_H */

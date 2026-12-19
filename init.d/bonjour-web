@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+description="Bonjour Web Config Portal"
+command="/usr/bin/python3"
+command_args="/usr/local/bin/bonjour_web.py"
+command_background=true
+pidfile="/run/bonjour-web.pid"
+depend() {
+  need bonjour-hw
+}

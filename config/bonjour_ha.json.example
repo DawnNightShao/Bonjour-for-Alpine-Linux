@@ -1,0 +1,10 @@
+{
+  "url": "http://192.168.31.92:8123",
+  "token": "",
+  "climate_id": "",
+  "eco_switch_id": "",
+  "power_id": "",
+  "pm25_id": "",
+  "media_player_id": "media_player.bonjour",
+  "ma_url": "http://192.168.31.92:8095"
+}

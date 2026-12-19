@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Bonjour Squeezelite player for Music Assistant"
+command="/usr/local/bin/squeezelite"
+command_args="-n Bonjour -o default -C 5 -W"
+command_background="yes"
+pidfile="/run/bonjour-squeezelite.pid"
+
+depend() {
+    need net
+    after bonjour-hw
+}

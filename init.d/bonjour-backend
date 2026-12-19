@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Bonjour AI, Weather & Alarm Backend"
+command="/usr/bin/python3"
+command_args="-u /usr/local/bin/bonjour_backend.py"
+command_background=true
+pidfile="/run/bonjour-backend.pid"
+output_log="/tmp/bonjour_backend.log"
+error_log="/tmp/bonjour_backend.log"
+depend() {
+  need bonjour-hw
+}

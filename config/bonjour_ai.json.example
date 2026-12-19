@@ -1,0 +1,12 @@
+{
+  "llm_url": "https://api.siliconflow.cn/v1",
+  "llm_key": "",
+  "llm_model": "Qwen/Qwen2.5-7B-Instruct",
+  "asr_url": "https://api.siliconflow.cn/v1",
+  "asr_key": "",
+  "asr_model": "FunAudioLLM/SenseVoiceSmall",
+  "tts_voice": "zh-CN-XiaoxiaoNeural",
+  "wake_enabled": true,
+  "wake_words": "你好 闹钟,小 智",
+  "system_prompt": "你是运行在桌面智能闹钟上的贴心中文语音助手，回答简洁自然，每次控制在50字以内。"
+}

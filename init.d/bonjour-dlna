@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Bonjour DLNA Media Renderer"
+command="/usr/bin/python3"
+command_args="-u /usr/local/bin/bonjour_dlna.py"
+command_background=true
+pidfile="/run/bonjour-dlna.pid"
+output_log="/tmp/bonjour_dlna.log"
+error_log="/tmp/bonjour_dlna.log"
+depend() {
+  need bonjour-hw
+}

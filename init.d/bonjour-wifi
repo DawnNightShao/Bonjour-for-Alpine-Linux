@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Bonjour Lightweight Wi-Fi Provisioning Daemon"
+command="/usr/bin/python3"
+command_args="/usr/local/bin/bonjour_wifi.py"
+command_background=true
+pidfile="/run/bonjour-wifi.pid"
+
+depend() {
+  need bonjour-hw
+  after bonjour-web
+}

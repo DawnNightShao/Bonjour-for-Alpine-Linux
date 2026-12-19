@@ -1,0 +1,9 @@
+# Local secrets (never commit real keys/passwords)
+config/bonjour_ai.json
+config/bonjour_ha.json
+config/bonjour_clock.json
+*.bak
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

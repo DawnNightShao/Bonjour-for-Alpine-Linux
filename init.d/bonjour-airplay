@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+description="Bonjour AirPlay (Avahi + Shairport-Sync)"
+depend() {
+  need bonjour-hw dbus
+}
+start() {
+  ebegin "Starting Avahi & Shairport-Sync"
+  mkdir -p /run/avahi-daemon
+  avahi-daemon --no-rlimits -D 2>/dev/null || true
+  sleep 1
+  start-stop-daemon --start --background --make-pidfile --pidfile /run/shairport-sync.pid --exec /usr/bin/shairport-sync -- -c /etc/shairport-sync.conf
+  eend $?
+}
+stop() {
+  ebegin "Stopping Shairport-Sync & Avahi"
+  start-stop-daemon --stop --pidfile /run/shairport-sync.pid 2>/dev/null || true
+  avahi-daemon -k 2>/dev/null || true
+  eend 0
+}
