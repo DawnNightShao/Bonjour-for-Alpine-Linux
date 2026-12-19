@@ -16,6 +16,7 @@ from datetime import datetime
 
 AI_CFG = "/etc/bonjour_ai.json"
 HA_CFG = "/etc/bonjour_ha.json"
+ALARMS_CFG = "/etc/bonjour_alarms.json"
 DING_WAV = "/tmp/wake_ding.wav"
 VOICE_WAV = "/tmp/voice_in.wav"
 REPLY_MP3 = "/tmp/ai_reply.mp3"
@@ -201,10 +202,11 @@ def resolve_player_id(ha_cfg):
         return pid
     try:
         states = ha_request(ha_cfg, "/api/states") or []
-        for s in states:
-            eid = s.get("entity_id", "")
-            if eid.startswith("media_player.") and "bonjour" in eid.lower():
-                return eid
+        for kw in ("bonjour", "squeezelite"):
+            for s in states:
+                eid = s.get("entity_id", "")
+                if eid.startswith("media_player.") and kw in eid.lower():
+                    return eid
         for s in states:
             eid = s.get("entity_id", "")
             if eid.startswith("media_player."):
@@ -434,7 +436,113 @@ def read_state_kv():
     return res
 
 
+def _load_alarms():
+    try:
+        with open(ALARMS_CFG, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def _save_alarms(alarms):
+    tmp = ALARMS_CFG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(alarms, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, ALARMS_CFG)
+
+
+def _cn_to_int(s):
+    if s.isdigit():
+        return int(s)
+    m = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+    if s in m:
+        return m[s]
+    if "十" in s:
+        parts = s.split("十", 1)
+        tens = m.get(parts[0], 1) if parts[0] else 1
+        ones = m.get(parts[1], 0) if parts[1] else 0
+        return tens * 10 + ones
+    return None
+
+
+def try_alarm_command(text):
+    t = text.strip().rstrip("。！？.,!?")
+    if not t:
+        return None
+
+    # Cancel / clear alarms
+    if any(k in t for k in ("取消闹钟", "取消所有闹钟", "关闭所有闹钟", "删除所有闹钟", "关掉闹钟")):
+        alarms = _load_alarms()
+        if not alarms:
+            return "当前没有闹钟。"
+        for a in alarms:
+            a["enabled"] = False
+        _save_alarms(alarms)
+        return "已关闭所有闹钟。"
+
+    # List alarms
+    if any(k in t for k in ("有哪些闹钟", "查看闹钟", "查闹钟", "查一下闹钟")):
+        active = [a for a in _load_alarms() if a.get("enabled", True) and a.get("time")]
+        if not active:
+            return "当前没有开启的闹钟。"
+        desc = "，".join([f"{a['time']} {a.get('label', '')}".strip() for a in active[:4]])
+        return f"当前开启的闹钟有：{desc}。"
+
+    # Countdown reminder: N分钟后提醒我...
+    m_cd = re.search(r"([零一二两三四五六七八九十\d]+)\s*(分钟|分|小时|秒)后提醒我?(.*)", t)
+    if m_cd:
+        n = _cn_to_int(m_cd.group(1))
+        unit = m_cd.group(2)
+        label = (m_cd.group(3) or "").strip(" ，,。！!") or "时间到了"
+        if n and n > 0:
+            mult = 3600 if unit == "小时" else (1 if unit == "秒" else 60)
+            target_ts = time.time() + n * mult
+            target_dt = datetime.fromtimestamp(target_ts)
+            alarms = _load_alarms()
+            alarms.append({
+                "id": f"r{int(time.time()*1000)%1000000}",
+                "time": target_dt.strftime("%H:%M"),
+                "label": label,
+                "days": [],
+                "once_ts": target_ts,
+                "enabled": True,
+            })
+            _save_alarms(alarms)
+            return f"好的，{n}{unit}后提醒你{label}。"
+
+    # Alarm: (明早/明天/今天/每天) H点(半/M分)闹钟/叫我
+    if "闹钟" in t or "叫我" in t or "提醒我" in t:
+        m_tm = re.search(r"(下午|晚上|明晚|今晚)?\s*([零一二两三四五六七八九十\d]{1,3})\s*[点时:]\s*(半|[零一二两三四五六七八九十\d]{1,3})?", t)
+        if m_tm:
+            ampm = m_tm.group(1) or ""
+            hh = _cn_to_int(m_tm.group(2))
+            mm_raw = m_tm.group(3) or ""
+            mm = 30 if mm_raw == "半" else (_cn_to_int(mm_raw) if mm_raw else 0)
+            if hh is not None and mm is not None and 0 <= hh <= 23 and 0 <= mm <= 59:
+                if ampm in ("下午", "晚上", "明晚", "今晚") and hh < 12:
+                    hh += 12
+                days = [0, 1, 2, 3, 4, 5, 6] if "每天" in t else ([0, 1, 2, 3, 4] if "工作日" in t else [])
+                label = "起床" if "起床" in t else "提醒"
+                alarms = _load_alarms()
+                alarms.append({
+                    "id": f"a{int(time.time()*1000)%1000000}",
+                    "time": f"{hh:02d}:{mm:02d}",
+                    "label": label,
+                    "days": days,
+                    "enabled": True,
+                })
+                _save_alarms(alarms)
+                rep = "每天" if len(days) == 7 else ("工作日" if days == [0, 1, 2, 3, 4] else "")
+                return f"已设置{rep}{hh}点{mm:02d}分的闹钟。"
+
+    return None
+
+
 def try_local_qa(text, ha_cfg):
+    alarm_reply = try_alarm_command(text)
+    if alarm_reply is not None:
+        return alarm_reply
     t = text.strip().rstrip("。！？.,!?")
     if not t:
         return None
@@ -486,6 +594,17 @@ def try_ha_assist(text, ha_cfg):
         return None
 
 
+def is_music_playing():
+    for path in ("/run/bonjour_ma.txt", "/run/bonjour_dlna.txt"):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                if "state=PLAYING" in f.read():
+                    return True
+        except Exception:
+            pass
+    return False
+
+
 def handle_voice(lib, model):
     cfg = read_json(AI_CFG)
     ha_cfg = read_json(HA_CFG)
@@ -511,6 +630,10 @@ def handle_voice(lib, model):
     if not text:
         text = vosk_transcribe(lib, model, VOICE_WAV)
     print("ASR:", text, flush=True)
+    # SenseVoiceSmall marks singing/background music with 🎼 — silently abort false wake from lyrics
+    if "🎼" in text or "♪" in text:
+        print("False wake (music/lyrics detected), ignoring.", flush=True)
+        return False
     if not text:
         set_voice_ui("speaking", "没听清，请再说一次")
         speak("没听清，请再说一次。", tts_voice)
@@ -646,10 +769,24 @@ def main():
                 if not chunk:
                     break
                 accepted = lib.vosk_recognizer_accept_waveform(rec, chunk, len(chunk))
+                playing_now = is_music_playing()
+                # During music playback, only accept finalized full utterances (no partial lyric false triggers)
+                if playing_now and not accepted:
+                    continue
                 res_raw = lib.vosk_recognizer_result(rec) if accepted else lib.vosk_recognizer_partial_result(rec)
                 if res_raw:
-                    txt = res_raw.decode("utf-8", errors="ignore")
-                    if any(w in txt for w in words):
+                    try:
+                        res_obj = json.loads(res_raw.decode("utf-8", errors="ignore"))
+                        txt = (res_obj.get("text") or res_obj.get("partial") or "").strip()
+                    except Exception:
+                        txt = ""
+                    if not txt:
+                        continue
+                    # During playback, ignore very short 2-char wake words (e.g. "小 智") that lyrics constantly mimic
+                    active_words = [w for w in words if (not playing_now) or len(w.replace(" ", "")) >= 3]
+                    if not active_words:
+                        active_words = words
+                    if any(w in txt for w in active_words):
                         triggered = True
                         lib.vosk_recognizer_reset(rec)
                         break

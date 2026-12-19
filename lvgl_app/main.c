@@ -125,6 +125,8 @@ static uint32_t last_vol_key_tick = 0;
 static uint32_t last_play_key_tick = 0;
 static int held_code = -1;
 static uint32_t held_start_tick = 0;
+static uint32_t top_139_down_tick = 0;
+static int top_139_active = 0;
 
 static uint32_t my_tick_cb(void) {
     struct timespec ts;
@@ -260,11 +262,15 @@ static void read_state_files(void) {
             else if (strncmp(line, "dur=", 4) == 0) md = atoi(line + 4);
             else if (strncmp(line, "vol=", 4) == 0) mv = atoi(line + 4);
         }
-        snprintf(ma_state, sizeof(ma_state), "%s", ms);
+        if (last_play_key_tick == 0 || (now_ms - last_play_key_tick) > 2500) {
+            snprintf(ma_state, sizeof(ma_state), "%s", ms);
+        }
         snprintf(ma_title, sizeof(ma_title), "%s", mt);
         ma_pos = mp;
         ma_dur = md;
-        ma_vol = mv;
+        if (last_vol_key_tick == 0 || (now_ms - last_vol_key_tick) > 2500) {
+            ma_vol = mv;
+        }
         fclose(fm);
     } else {
         snprintf(ma_state, sizeof(ma_state), "STOPPED");
@@ -329,35 +335,70 @@ static void dispatch_key(int code, int is_repeat) {
 
     send_udp_cmd(19999, "WAKE_BOOST");
 
+    int use_ma = (strcmp(dlna_state, "PLAYING") != 0 &&
+                  (strcmp(ma_state, "PLAYING") == 0 || strcmp(ma_state, "PAUSED_PLAYBACK") == 0));
+
     if (code == 114) { // Left button -> Volume Down
         last_vol_key_tick = now;
-        dlna_vol -= 5;
-        if (dlna_vol < 0) dlna_vol = 0;
         char cmd[32], buf[64];
-        snprintf(cmd, sizeof(cmd), "SET_VOL:%d", dlna_vol);
-        send_udp_cmd(19998, cmd);
-        snprintf(buf, sizeof(buf), "音量 %d%%", dlna_vol);
+        if (use_ma) {
+            ma_vol -= 5;
+            if (ma_vol < 0) ma_vol = 0;
+            snprintf(cmd, sizeof(cmd), "MA_SET_VOL:%d", ma_vol);
+            send_udp_cmd(19999, cmd);
+            snprintf(buf, sizeof(buf), "音量 %d%%", ma_vol);
+        } else {
+            dlna_vol -= 5;
+            if (dlna_vol < 0) dlna_vol = 0;
+            snprintf(cmd, sizeof(cmd), "SET_VOL:%d", dlna_vol);
+            send_udp_cmd(19998, cmd);
+            snprintf(buf, sizeof(buf), "音量 %d%%", dlna_vol);
+        }
         show_toast(buf);
     } else if (code == 115) { // Right button -> Volume Up
         last_vol_key_tick = now;
-        dlna_vol += 5;
-        if (dlna_vol > 100) dlna_vol = 100;
         char cmd[32], buf[64];
-        snprintf(cmd, sizeof(cmd), "SET_VOL:%d", dlna_vol);
-        send_udp_cmd(19998, cmd);
-        snprintf(buf, sizeof(buf), "音量 %d%%", dlna_vol);
-        show_toast(buf);
-    } else if ((code == 139 || code == 116) && !is_repeat) { // Top/Middle button -> Play / Pause
-        last_play_key_tick = now;
-        send_udp_cmd(19998, "PLAY_PAUSE");
-        if (strcmp(dlna_state, "PLAYING") == 0) {
-            snprintf(dlna_state, sizeof(dlna_state), "PAUSED_PLAYBACK");
-            show_toast("已暂停播放");
-        } else if (strcmp(dlna_state, "PAUSED_PLAYBACK") == 0) {
-            snprintf(dlna_state, sizeof(dlna_state), "PLAYING");
-            show_toast("继续播放");
+        if (use_ma) {
+            ma_vol += 5;
+            if (ma_vol > 100) ma_vol = 100;
+            snprintf(cmd, sizeof(cmd), "MA_SET_VOL:%d", ma_vol);
+            send_udp_cmd(19999, cmd);
+            snprintf(buf, sizeof(buf), "音量 %d%%", ma_vol);
         } else {
-            show_toast("暂停 / 播放");
+            dlna_vol += 5;
+            if (dlna_vol > 100) dlna_vol = 100;
+            snprintf(cmd, sizeof(cmd), "SET_VOL:%d", dlna_vol);
+            send_udp_cmd(19998, cmd);
+            snprintf(buf, sizeof(buf), "音量 %d%%", dlna_vol);
+        }
+        show_toast(buf);
+    } else if ((code == 139 || code == 116) && !is_repeat) { // Top/Middle button -> Stop alarm or Play / Pause
+        last_play_key_tick = now;
+        if (strcmp(voice_status, "speaking") == 0 && strncmp(voice_text, "闹钟", 6) == 0) {
+            send_udp_cmd(19999, "ALARM_STOP");
+            snprintf(voice_status, sizeof(voice_status), "idle");
+            voice_text[0] = '\0';
+            show_toast("已关闭闹钟");
+        } else if (use_ma) {
+            send_udp_cmd(19999, "MA_PLAY_PAUSE");
+            if (strcmp(ma_state, "PLAYING") == 0) {
+                snprintf(ma_state, sizeof(ma_state), "PAUSED_PLAYBACK");
+                show_toast("已暂停播放");
+            } else {
+                snprintf(ma_state, sizeof(ma_state), "PLAYING");
+                show_toast("继续播放");
+            }
+        } else {
+            send_udp_cmd(19998, "PLAY_PAUSE");
+            if (strcmp(dlna_state, "PLAYING") == 0) {
+                snprintf(dlna_state, sizeof(dlna_state), "PAUSED_PLAYBACK");
+                show_toast("已暂停播放");
+            } else if (strcmp(dlna_state, "PAUSED_PLAYBACK") == 0) {
+                snprintf(dlna_state, sizeof(dlna_state), "PLAYING");
+                show_toast("继续播放");
+            } else {
+                show_toast("暂停 / 播放");
+            }
         }
     }
 }
@@ -370,6 +411,29 @@ static void poll_keys(void) {
         while (read(key_devs[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
             if (ev.type != EV_KEY) continue;
             if (ev.code != 114 && ev.code != 115 && ev.code != 139 && ev.code != 116) continue;
+
+            // iqs263 proximity/touch (code 139): separate hover/bounce from intentional press
+            if (ev.code == 139) {
+                if (ev.value == 1) {
+                    if (!top_139_active) {
+                        top_139_active = 1;
+                        top_139_down_tick = now;
+                        send_udp_cmd(19999, "WAKE_BOOST"); // always brighten on approach
+                    }
+                } else if (ev.value == 0 && top_139_active) {
+                    uint32_t dur = now - top_139_down_tick;
+                    top_139_active = 0;
+                    if (strcmp(voice_status, "speaking") == 0 && strncmp(voice_text, "闹钟", 6) == 0 && dur >= 120) {
+                        // Easy wave/tap to dismiss ringing alarm
+                        dispatch_key(139, 0);
+                    } else if (dur >= 500) {
+                        // Intentional hold/press (>=500ms) -> Play / Pause
+                        dispatch_key(139, 0);
+                    }
+                    // Hover/bounce (<500ms) -> wake screen only, do NOT pause music
+                }
+                continue;
+            }
 
             if (ev.value == 1) {
                 held_code = ev.code;

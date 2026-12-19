@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 description="Bonjour Squeezelite player for Music Assistant"
 command="/usr/local/bin/squeezelite"
-command_args="-n Bonjour -o default -C 5 -W"
+command_args="-n Bonjour -m 02:42:6f:6e:6a:01 -o default -C 5 -W"
 command_background="yes"
 pidfile="/run/bonjour-squeezelite.pid"
 

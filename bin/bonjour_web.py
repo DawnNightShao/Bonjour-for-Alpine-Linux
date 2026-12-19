@@ -9,6 +9,7 @@ WIFI_BUSY = "/run/bonjour_wifi_busy"
 HA_CFG = "/etc/bonjour_ha.json"
 AI_CFG = "/etc/bonjour_ai.json"
 CLK_CFG = "/etc/bonjour_clock.json"
+ALARMS_CFG = "/etc/bonjour_alarms.json"
 
 DEFAULT_AI = {
     "llm_url": "https://api.siliconflow.cn/v1",
@@ -185,6 +186,28 @@ HTML_PAGE = """<!DOCTYPE html>
       <span class="msg" id="wifi_msg"></span>
     </div>
   </div>
+
+  <div class="card">
+    <h2>5. 定时闹钟与提醒</h2>
+    <div id="alarm_list" style="margin-bottom:12px;font-size:14px;color:var(--sub)">加载中...</div>
+    <div class="grid">
+      <div><label>时间 (HH:MM)</label><input id="al_time" type="time" value="07:30"></div>
+      <div><label>重复规则</label>
+        <select id="al_days">
+          <option value="daily">每天</option>
+          <option value="workday">工作日 (周一至周五)</option>
+          <option value="once">仅一次</option>
+        </select>
+      </div>
+      <div style="grid-column:1/-1"><label>提醒备注</label><input id="al_label" placeholder="例如：起床、喝水、吃药"></div>
+    </div>
+    <div class="row">
+      <button onclick="addAlarm()">添加闹钟</button>
+      <button class="sec" onclick="stopAlarm()">停止响铃</button>
+      <button class="sec" onclick="loadAlarms()">刷新列表</button>
+      <span class="msg" id="al_msg"></span>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -207,6 +230,54 @@ async function loadAll(){
   document.getElementById('auto_night').value = String(d.clk.auto_night !== false);
   document.getElementById('manual_brightness').value = d.clk.manual_brightness || 210;
   if(d.ai.llm_url) fetchModels(true);
+  loadAlarms();
+}
+async function loadAlarms(){
+  try{
+    const r = await fetch('/api/alarms');
+    const d = await r.json();
+    const box = document.getElementById('alarm_list');
+    const items = d.alarms || [];
+    if(!items.length){
+      box.innerHTML = '暂无闹钟，可在此添加或直接对闹钟说「定一个7点半的闹钟」。';
+      return;
+    }
+    const dayText = ds => {
+      if(!ds || !ds.length) return '仅一次';
+      if(ds.length === 7) return '每天';
+      if(ds.join(',') === '0,1,2,3,4') return '工作日';
+      return ds.map(i => ['一','二','三','四','五','六','日'][i]).join('/');
+    };
+    box.innerHTML = items.map(a => `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid var(--bd);border-radius:10px;margin-bottom:6px;background:${a.enabled?'#fff':'#f8fafc'}">
+        <div><b style="font-size:17px;color:${a.enabled?'var(--txt)':'var(--sub)'}">${a.time||'--:--'}</b> · ${a.label||'提醒'} <span style="font-size:12px;color:var(--sub)">(${dayText(a.days)})</span></div>
+        <div style="display:flex;gap:6px">
+          <button class="${a.enabled?'ok':'sec'}" style="padding:4px 10px;font-size:12px" onclick="toggleAlarm('${a.id}', ${!a.enabled})">${a.enabled?'已开启':'已关闭'}</button>
+          <button class="sec" style="padding:4px 10px;font-size:12px" onclick="delAlarm('${a.id}')">删除</button>
+        </div>
+      </div>`).join('');
+  }catch(e){}
+}
+async function addAlarm(){
+  const time = document.getElementById('al_time').value;
+  if(!time) return;
+  const mode = document.getElementById('al_days').value;
+  const days = mode==='daily' ? [0,1,2,3,4,5,6] : (mode==='workday' ? [0,1,2,3,4] : []);
+  const label = document.getElementById('al_label').value.trim() || '起床';
+  await post('/api/alarm_add', {time, days, label}, 'al_msg');
+  document.getElementById('al_label').value = '';
+  loadAlarms();
+}
+async function toggleAlarm(id, enabled){
+  await post('/api/alarm_toggle', {id, enabled}, 'al_msg');
+  loadAlarms();
+}
+async function delAlarm(id){
+  await post('/api/alarm_delete', {id}, 'al_msg');
+  loadAlarms();
+}
+async function stopAlarm(){
+  await post('/api/alarm_stop', {}, 'al_msg');
 }
 async function fetchModels(silent){
   const url = document.getElementById('llm_url').value.trim();
@@ -502,6 +573,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(get_wifi_status())
         elif p == "/api/wifi_scan":
             self._send_json({"ssids": scan_wifi_ssids()})
+        elif p == "/api/alarms":
+            try:
+                with open(ALARMS_CFG, "r", encoding="utf-8") as f:
+                    alarms = json.load(f)
+                if not isinstance(alarms, list):
+                    alarms = []
+            except Exception:
+                alarms = []
+            self._send_json({"alarms": alarms})
         else:
             self.send_error(404)
 
@@ -524,6 +604,51 @@ class Handler(BaseHTTPRequestHandler):
             cur.update(body)
             write_json(CLK_CFG, cur)
             self._send_json({"msg": "时钟配置已保存（重启时钟界面后立即应用）"})
+        elif p in ("/api/alarm_add", "/api/alarm_toggle", "/api/alarm_delete"):
+            try:
+                with open(ALARMS_CFG, "r", encoding="utf-8") as f:
+                    alarms = json.load(f)
+                if not isinstance(alarms, list):
+                    alarms = []
+            except Exception:
+                alarms = []
+            if p == "/api/alarm_add":
+                tm = (body.get("time") or "").strip()
+                if not re.match(r"^\d{2}:\d{2}$", tm):
+                    self._send_json({"msg": "时间格式错误"}, 400)
+                    return
+                alarms.append({
+                    "id": f"w{int(time.time()*1000)%1000000}",
+                    "time": tm,
+                    "label": (body.get("label") or "起床").strip(),
+                    "days": body.get("days") if isinstance(body.get("days"), list) else [],
+                    "enabled": True,
+                })
+                msg = f"已添加 {tm} 闹钟"
+            elif p == "/api/alarm_toggle":
+                aid = body.get("id")
+                for a in alarms:
+                    if a.get("id") == aid:
+                        a["enabled"] = bool(body.get("enabled", True))
+                msg = "已更新闹钟状态"
+            else:
+                aid = body.get("id")
+                alarms = [a for a in alarms if a.get("id") != aid]
+                msg = "已删除闹钟"
+            tmp = ALARMS_CFG + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(alarms, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, ALARMS_CFG)
+            self._send_json({"msg": msg})
+        elif p == "/api/alarm_stop":
+            import socket as _sock
+            try:
+                s = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+                s.sendto(b"ALARM_STOP", ("127.0.0.1", 19999))
+                s.close()
+            except Exception:
+                pass
+            self._send_json({"msg": "已发送停止响铃指令"})
         elif p == "/api/fetch_models":
             base = (body.get("llm_url") or "").rstrip("/")
             key = body.get("llm_key") or ""
